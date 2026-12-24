@@ -1,0 +1,13 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1798122374610,
+      "tag": "0000_create_studio_and_videos",
+      "breakpoints": true
+    }
+  ]
+}
