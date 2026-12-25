@@ -28,3 +28,11 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project rules
+
+- Video generation goes through `@lovable.dev/ai-gateway` in `src/lib/videos.server.ts`, called only from the server functions in `src/lib/videos.functions.ts`. Why: the gateway key is server-only and each call bills.
+- A new video job is created only when no row in `videos` is queued, in progress or saving. Why: the gateway runs one video job at a time and finished clips must be saved before the next starts.
+- Finished clips are copied into the private `videos` storage bucket under `<user id>/<video id>.mp4` and played through signed URLs. Why: the gateway deletes its copy after 48 hours.
+- Access is owner-only: `claim_studio()` gives the studio to the first signed-in account, and every table and storage policy checks `is_studio_owner()`. Why: the site is a private studio, not a public product.
+- Request rules (length, shapes, quality, looks) live in `src/lib/video-settings.ts` and are covered by `src/test/video-settings.test.ts`. Why: the browser form and the server validate against one definition.
