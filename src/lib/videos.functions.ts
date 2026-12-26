@@ -2,7 +2,16 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { videoRequestSchema } from "./video-settings";
+import {
+  createFilm,
+  deleteFilm,
+  getFilm,
+  listFilms,
+  retryScene,
+  runTick,
+  setFilmPaused,
+} from "./films.server";
+import { filmRequestSchema, videoRequestSchema } from "./video-settings";
 import {
   claimStudio,
   createVideo,
@@ -37,3 +46,37 @@ export const removeVideo = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d) => idInput.parse(d))
   .handler(async ({ context, data }) => deleteVideo(context.supabase, data.id));
+
+/** Checks the video being made and starts the next waiting scene of a long video. */
+export const tickStudio = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => runTick(context.supabase, context.userId));
+
+export const getFilms = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => listFilms(context.supabase));
+
+export const getFilmDetail = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d) => idInput.parse(d))
+  .handler(async ({ context, data }) => getFilm(context.supabase, data.id));
+
+export const startFilm = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d) => filmRequestSchema.parse(d))
+  .handler(async ({ context, data }) => createFilm(context.supabase, data));
+
+export const pauseFilm = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d) => idInput.extend({ paused: z.boolean() }).parse(d))
+  .handler(async ({ context, data }) => setFilmPaused(context.supabase, data.id, data.paused));
+
+export const retryFilmScene = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d) => idInput.parse(d))
+  .handler(async ({ context, data }) => retryScene(context.supabase, data.id));
+
+export const removeFilm = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d) => idInput.parse(d))
+  .handler(async ({ context, data }) => deleteFilm(context.supabase, data.id));

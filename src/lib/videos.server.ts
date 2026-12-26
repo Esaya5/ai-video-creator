@@ -22,12 +22,12 @@ import {
 type Db = SupabaseClient<Database>;
 type VideoRow = Database["public"]["Tables"]["videos"]["Row"];
 
-const VIDEO_MODEL = "google/gemini-omni-1.2-flash";
+export const VIDEO_MODEL = "google/gemini-omni-1.2-flash";
 const BUCKET = "videos";
 const ACTIVE: VideoStatus[] = ["queued", "in_progress", "saving"];
 /** A save that has not finished after this long is treated as interrupted and retried. */
 const STALE_SAVE_MS = 3 * 60 * 1000;
-/** A row that never got a job this long after creation is treated as failed. */
+/** A row that never got a job this long after it was last touched is treated as failed. */
 const STALE_START_MS = 2 * 60 * 1000;
 
 const jobSchema = z.object({
@@ -37,9 +37,10 @@ const jobSchema = z.object({
   error: z.object({ code: z.string().optional(), message: z.string().optional() }).nullish(),
 });
 
+export type { VideoRow, Db };
 export type CreateResult = { ok: true; video: VideoItem } | { ok: false; error: string };
 
-function toItem(row: VideoRow): VideoItem {
+export function toItem(row: VideoRow): VideoItem {
   return {
     id: row.id,
     prompt: row.prompt,
@@ -53,10 +54,12 @@ function toItem(row: VideoRow): VideoItem {
     storagePath: row.storage_path,
     errorMessage: row.error_message,
     createdAt: row.created_at,
+    filmId: row.film_id,
+    sceneIndex: row.scene_index,
   };
 }
 
-function friendlyError(error: unknown): string {
+export function friendlyError(error: unknown): string {
   if (error instanceof PaymentRequiredError) {
     return "You're out of AI credits. Add credits to your workspace, then try again.";
   }
@@ -75,7 +78,7 @@ function friendlyError(error: unknown): string {
   return "The video couldn't be made this time. Please try again.";
 }
 
-function jobFailureMessage(code: string | undefined, message: string | undefined): string {
+export function jobFailureMessage(code: string | undefined, message: string | undefined): string {
   const text = `${code ?? ""} ${message ?? ""}`.toLowerCase();
   if (/safety|content_filter|policy|blocked|prohibited|moderation/.test(text)) {
     return "This description was blocked by the video model's safety rules. Try rewording it.";
@@ -83,7 +86,7 @@ function jobFailureMessage(code: string | undefined, message: string | undefined
   return "The video model couldn't finish this clip. Try again or adjust the description.";
 }
 
-async function update(db: Db, id: string, patch: Database["public"]["Tables"]["videos"]["Update"]) {
+export async function updateVideo(db: Db, id: string, patch: Database["public"]["Tables"]["videos"]["Update"]) {
   const { data, error } = await db.from("videos").update(patch).eq("id", id).select().single();
   if (error) throw new Error(`Could not update video ${id}: ${error.message}`);
   return data;
@@ -102,6 +105,7 @@ export async function listVideos(
   const { data, error } = await db
     .from("videos")
     .select("*")
+    .is("film_id", null)
     .order("created_at", { ascending: false })
     .order("id", { ascending: false })
     .range(0, limit);
@@ -158,14 +162,14 @@ export async function createVideo(db: Db, input: VideoRequest): Promise<CreateRe
     });
 
     if (job.status === "failed") {
-      const failed = await update(db, row.id, {
+      const failed = await updateVideo(db, row.id, {
         status: "failed",
         job_id: job.id,
         error_message: jobFailureMessage(job.error?.code, job.error?.message),
       });
       return { ok: true, video: toItem(failed) };
     }
-    const started = await update(db, row.id, {
+    const started = await updateVideo(db, row.id, {
       job_id: job.id,
       status: job.status === "completed" ? "in_progress" : job.status,
       progress: job.status === "completed" ? 99 : clampProgress(job.progress),
@@ -174,7 +178,7 @@ export async function createVideo(db: Db, input: VideoRequest): Promise<CreateRe
   } catch (error) {
     console.error("[videos] generateVideo failed", error);
     const message = friendlyError(error);
-    await update(db, row.id, { status: "failed", error_message: message });
+    await updateVideo(db, row.id, { status: "failed", error_message: message });
     return { ok: false, error: message };
   }
 }
@@ -200,7 +204,7 @@ async function saveCompleted(db: Db, userId: string, row: VideoRow, jobId: strin
       .from(BUCKET)
       .upload(path, bytes, { contentType, upsert: true });
     if (uploadError) throw new Error(uploadError.message);
-    return await update(db, row.id, {
+    return await updateVideo(db, row.id, {
       status: "completed",
       progress: 100,
       storage_path: path,
@@ -209,7 +213,7 @@ async function saveCompleted(db: Db, userId: string, row: VideoRow, jobId: strin
   } catch (error) {
     console.error("[videos] saving the finished clip failed", error);
     // Hand the clip back so the next status check tries the save again.
-    return await update(db, row.id, { status: "in_progress", progress: 99 });
+    return await updateVideo(db, row.id, { status: "in_progress", progress: 99 });
   }
 }
 
@@ -220,8 +224,8 @@ export async function refreshVideo(db: Db, userId: string, id: string): Promise<
   if (!isActiveStatus(row.status as VideoStatus)) return toItem(row);
 
   if (!row.job_id) {
-    if (Date.now() - new Date(row.created_at).getTime() > STALE_START_MS) {
-      const failed = await update(db, id, {
+    if (Date.now() - new Date(row.updated_at).getTime() > STALE_START_MS) {
+      const failed = await updateVideo(db, id, {
         status: "failed",
         error_message: "This video never started. Please try again.",
       });
@@ -246,7 +250,7 @@ export async function refreshVideo(db: Db, userId: string, id: string): Promise<
   }
 
   if (job.status === "failed") {
-    const failed = await update(db, id, {
+    const failed = await updateVideo(db, id, {
       status: "failed",
       error_message: jobFailureMessage(job.error?.code ?? undefined, job.error?.message ?? undefined),
     });
@@ -261,7 +265,7 @@ export async function refreshVideo(db: Db, userId: string, id: string): Promise<
 
   const progress = Math.max(row.progress, Math.min(98, clampProgress(job.progress)));
   if (progress === row.progress && job.status === row.status) return toItem(row);
-  const next = await update(db, id, { status: job.status, progress });
+  const next = await updateVideo(db, id, { status: job.status, progress });
   return toItem(next);
 }
 
@@ -272,6 +276,9 @@ export async function deleteVideo(
   const { data: row, error } = await db.from("videos").select("*").eq("id", id).maybeSingle();
   if (error) throw new Error(`Could not load video ${id}: ${error.message}`);
   if (!row) return { ok: true };
+  if (row.film_id) {
+    return { ok: false, error: "This scene belongs to a long video. Delete the long video instead." };
+  }
   if (isActiveStatus(row.status as VideoStatus)) {
     return { ok: false, error: "This video is still being made. You can delete it once it finishes." };
   }

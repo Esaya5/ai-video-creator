@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { buildModelPrompt, isActiveStatus, videoRequestSchema } from "@/lib/video-settings";
+import {
+  buildModelPrompt,
+  buildScenePrompt,
+  estimateCredits,
+  filmRequestSchema,
+  isActiveStatus,
+  sceneCount,
+  videoRequestSchema,
+} from "@/lib/video-settings";
 
 const base = {
   prompt: "A fox running through snow",
@@ -33,5 +41,39 @@ describe("video request rules", () => {
     expect(["queued", "in_progress", "saving"].every((s) => isActiveStatus(s as never))).toBe(true);
     expect(isActiveStatus("completed")).toBe(false);
     expect(isActiveStatus("failed")).toBe(false);
+    expect(isActiveStatus("pending")).toBe(false);
+  });
+});
+
+describe("long video rules", () => {
+  const film = {
+    story: "A fox travels from the forest to the sea.",
+    lengthSeconds: 600,
+    style: null,
+    aspectRatio: "16:9",
+    resolution: "720p",
+  };
+
+  it("allows long videos up to 10 minutes and nothing longer", () => {
+    expect(filmRequestSchema.safeParse(film).success).toBe(true);
+    expect(filmRequestSchema.safeParse({ ...film, lengthSeconds: 30 }).success).toBe(true);
+    expect(filmRequestSchema.safeParse({ ...film, lengthSeconds: 610 }).success).toBe(false);
+    expect(filmRequestSchema.safeParse({ ...film, lengthSeconds: 1200 }).success).toBe(false);
+  });
+
+  it("splits a 10-minute video into 60 ten-second scenes", () => {
+    expect(sceneCount(600)).toBe(60);
+    expect(sceneCount(30)).toBe(3);
+  });
+
+  it("estimates about 170 credits for 10 minutes in HD and about 250 in Full HD", () => {
+    expect(estimateCredits(600, "720p")).toBe(168);
+    expect(estimateCredits(600, "1080p")).toBe(252);
+  });
+
+  it("puts the shared look in front of every scene", () => {
+    expect(buildScenePrompt("Mia, red coat.", "Mia runs.", null)).toBe(
+      "Mia, red coat.\n\nThis shot: Mia runs.",
+    );
   });
 });

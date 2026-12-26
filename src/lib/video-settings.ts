@@ -53,7 +53,7 @@ export const VIDEO_STYLES = [
 export type AspectRatio = (typeof ASPECT_RATIOS)[number]["value"];
 export type Resolution = (typeof RESOLUTIONS)[number]["value"];
 export type VideoStyleId = (typeof VIDEO_STYLES)[number]["id"];
-export type VideoStatus = "queued" | "in_progress" | "saving" | "completed" | "failed";
+export type VideoStatus = "pending" | "queued" | "in_progress" | "saving" | "completed" | "failed";
 
 const aspectValues = ASPECT_RATIOS.map((a) => a.value) as [AspectRatio, ...AspectRatio[]];
 const resolutionValues = RESOLUTIONS.map((r) => r.value) as [Resolution, ...Resolution[]];
@@ -93,6 +93,9 @@ export interface VideoItem {
   storagePath: string | null;
   errorMessage: string | null;
   createdAt: string;
+  /** Set when this video is a scene of a long video. */
+  filmId: string | null;
+  sceneIndex: number | null;
 }
 
 /** A video that is still being made. Only one may exist at a time. */
@@ -120,4 +123,84 @@ export function isResolution(value: string): value is Resolution {
 }
 export function isVideoStyle(value: string | null): value is VideoStyleId {
   return styleValues.some((v) => v === value);
+}
+
+// ---------------------------------------------------------------------------
+// Long videos: a story split into scenes that are made one after another.
+// ---------------------------------------------------------------------------
+
+/** Every scene of a long video is one clip of this length. */
+export const SCENE_SECONDS = 10;
+export const MAX_FILM_SECONDS = 600;
+export const MAX_STORY_LENGTH = 4000;
+
+export const FILM_LENGTHS = [
+  { seconds: 30, label: "30 sec" },
+  { seconds: 60, label: "1 min" },
+  { seconds: 120, label: "2 min" },
+  { seconds: 300, label: "5 min" },
+  { seconds: 600, label: "10 min" },
+] as const;
+
+/** Approximate credits per second of video, from the video model's price list. */
+export const CREDITS_PER_SECOND: Record<Resolution, number> = { "720p": 0.28, "1080p": 0.42 };
+
+export function sceneCount(totalSeconds: number): number {
+  return Math.ceil(totalSeconds / SCENE_SECONDS);
+}
+
+export function estimateCredits(totalSeconds: number, resolution: Resolution): number {
+  return Math.ceil(totalSeconds * CREDITS_PER_SECOND[resolution]);
+}
+
+export function formatLength(totalSeconds: number): string {
+  if (totalSeconds < 60) return `${totalSeconds} sec`;
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return seconds === 0 ? `${minutes} min` : `${minutes} min ${seconds} sec`;
+}
+
+export const filmRequestSchema = z.object({
+  story: z
+    .string()
+    .trim()
+    .min(10, "Write a sentence or two about your story.")
+    .max(MAX_STORY_LENGTH, `Keep the story under ${MAX_STORY_LENGTH} characters.`),
+  lengthSeconds: z
+    .number()
+    .int()
+    .refine((n) => FILM_LENGTHS.some((l) => l.seconds === n), "Choose one of the offered lengths."),
+  style: z.enum(styleValues).nullable(),
+  aspectRatio: z.enum(aspectValues),
+  resolution: z.enum(resolutionValues),
+});
+export type FilmRequest = z.infer<typeof filmRequestSchema>;
+
+export type FilmStatus = "active" | "paused" | "completed";
+
+export interface FilmItem {
+  id: string;
+  title: string;
+  story: string;
+  style: string | null;
+  aspectRatio: string;
+  resolution: string;
+  targetSeconds: number;
+  status: FilmStatus;
+  totalScenes: number;
+  completedScenes: number;
+  failedScenes: number;
+  /** True while one of its scenes is being made right now. */
+  rendering: boolean;
+  createdAt: string;
+}
+
+export interface FilmDetail extends FilmItem {
+  scenes: VideoItem[];
+}
+
+/** The text sent to the video model for one scene: the film's shared look, the scene, the style. */
+export function buildScenePrompt(look: string, scene: string, style: VideoStyleId | null): string {
+  const shared = look.trim();
+  return buildModelPrompt(shared ? `${shared}\n\nThis shot: ${scene.trim()}` : scene, style);
 }

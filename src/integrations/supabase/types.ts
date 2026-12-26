@@ -14,6 +14,52 @@ export type Database = {
   }
   public: {
     Tables: {
+      films: {
+        Row: {
+          aspect_ratio: string
+          created_at: string
+          id: string
+          look: string
+          resolution: string
+          status: string
+          story: string
+          style: string | null
+          target_seconds: number
+          title: string
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          aspect_ratio?: string
+          created_at?: string
+          id?: string
+          look?: string
+          resolution?: string
+          status?: string
+          story: string
+          style?: string | null
+          target_seconds: number
+          title: string
+          updated_at?: string
+          user_id?: string
+        }
+        Update: {
+          aspect_ratio?: string
+          created_at?: string
+          id?: string
+          look?: string
+          resolution?: string
+          status?: string
+          story?: string
+          style?: string | null
+          target_seconds?: number
+          title?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       studio_owner: {
         Row: {
           claimed_at: string
@@ -40,12 +86,14 @@ export type Database = {
           created_at: string
           duration_seconds: number
           error_message: string | null
+          film_id: string | null
           has_start_image: boolean
           id: string
           job_id: string | null
           progress: number
           prompt: string
           resolution: string
+          scene_index: number | null
           status: string
           storage_path: string | null
           style: string | null
@@ -59,12 +107,14 @@ export type Database = {
           created_at?: string
           duration_seconds?: number
           error_message?: string | null
+          film_id?: string | null
           has_start_image?: boolean
           id?: string
           job_id?: string | null
           progress?: number
           prompt: string
           resolution?: string
+          scene_index?: number | null
           status?: string
           storage_path?: string | null
           style?: string | null
@@ -77,23 +127,50 @@ export type Database = {
           created_at?: string
           duration_seconds?: number
           error_message?: string | null
+          film_id?: string | null
           has_start_image?: boolean
           id?: string
           job_id?: string | null
           progress?: number
           prompt?: string
           resolution?: string
+          scene_index?: number | null
           status?: string
           storage_path?: string | null
           style?: string | null
           updated_at?: string
           user_id?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "videos_film_id_fkey"
+            columns: ["film_id"]
+            isOneToOne: false
+            referencedRelation: "films"
+            referencedColumns: ["id"]
+          },
+        ]
       }
     }
     Views: {
-      [_ in never]: never
+      film_progress: {
+        Row: {
+          completed: number | null
+          failed: number | null
+          film_id: string | null
+          total: number | null
+        }
+        ComputedFields: never
+        Relationships: [
+          {
+            foreignKeyName: "videos_film_id_fkey"
+            columns: ["film_id"]
+            isOneToOne: false
+            referencedRelation: "films"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Functions: {
       claim_studio: { Args: Record<PropertyKey, never>; Returns: boolean }
