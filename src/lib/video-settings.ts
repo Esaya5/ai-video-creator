@@ -150,7 +150,7 @@ export function sceneCount(totalSeconds: number): number {
 }
 
 export function estimateCredits(totalSeconds: number, resolution: Resolution): number {
-  return Math.ceil(totalSeconds * CREDITS_PER_SECOND[resolution]);
+  return Math.round(totalSeconds * CREDITS_PER_SECOND[resolution]);
 }
 
 export function formatLength(totalSeconds: number): string {

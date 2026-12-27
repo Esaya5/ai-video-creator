@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
 import { Textarea } from "@/components/ui/textarea";
 import { readImageAsJpeg } from "@/lib/image-file";
+import { OptionButton } from "@/components/studio/OptionButton";
 import { cn } from "@/lib/utils";
 import {
   ASPECT_RATIOS,
@@ -42,47 +43,20 @@ const SHAPE_BOX: Record<AspectRatio, string> = {
   "1:1": "size-5",
 };
 
-function OptionButton({
-  selected,
-  onClick,
-  children,
-  className,
-}: {
-  selected: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-  className?: string;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={selected}
-      onClick={onClick}
-      className={cn(
-        "cursor-pointer rounded-xl border px-3 py-2 text-left text-sm transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden",
-        selected
-          ? "border-primary bg-primary/10 text-foreground"
-          : "border-border bg-background/40 text-muted-foreground hover:border-foreground/30 hover:text-foreground",
-        className,
-      )}
-    >
-      {children}
-    </button>
-  );
-}
-
 export function Composer({
   state,
   onChange,
   onSubmit,
   submitting,
   busy,
+  busyReason,
 }: {
   state: ComposerState;
   onChange: (patch: Partial<ComposerState>) => void;
   onSubmit: () => void;
   submitting: boolean;
   busy: boolean;
+  busyReason: string;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [readingImage, setReadingImage] = useState(false);
@@ -112,11 +86,8 @@ export function Composer({
         e.preventDefault();
         onSubmit();
       }}
-      className="rounded-3xl border border-border bg-card p-5 shadow-panel sm:p-6"
     >
-      <h2 className="text-lg font-semibold">New video</h2>
-
-      <div className="mt-5">
+      <div>
         <div className="flex items-baseline justify-between">
           <Label htmlFor="prompt">Describe your video</Label>
           <span className="text-xs text-muted-foreground tabular-nums">
@@ -280,7 +251,7 @@ export function Composer({
       </Button>
       <p className="mt-3 text-center text-xs text-muted-foreground">
         {busy
-          ? "A video is being made. You can start the next one when it finishes."
+          ? busyReason
           : "Videos are made one at a time and usually take a few minutes."}
       </p>
     </form>

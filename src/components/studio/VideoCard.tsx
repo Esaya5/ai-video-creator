@@ -17,6 +17,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { cn } from "@/lib/utils";
+import { downloadStoredVideo } from "@/lib/video-files";
 import { VIDEO_STYLES, isActiveStatus, type VideoItem } from "@/lib/video-settings";
 
 const URL_LIFETIME_SECONDS = 60 * 60;
@@ -77,17 +78,10 @@ export function VideoCard({
     if (!path) return;
     setDownloading(true);
     try {
-      const name = `ai-video-${video.createdAt.slice(0, 10)}-${video.id.slice(0, 6)}.mp4`;
-      const { data, error } = await supabase.storage
-        .from("videos")
-        .createSignedUrl(path, 120, { download: name });
-      if (error) throw error;
-      const a = document.createElement("a");
-      a.href = data.signedUrl;
-      a.download = name;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
+      await downloadStoredVideo(
+        path,
+        `ai-video-${video.createdAt.slice(0, 10)}-${video.id.slice(0, 6)}.mp4`,
+      );
     } catch (e) {
       console.error(e);
       toast.error("The download couldn't start. Please try again.");

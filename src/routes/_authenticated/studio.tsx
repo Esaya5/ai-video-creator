@@ -8,15 +8,18 @@ import {
 } from "@tanstack/react-query";
 import { createFileRoute, useRouter, type ErrorComponentProps } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { Film, Loader2, Lock, LogOut } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Film, Loader2, Lock } from "lucide-react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 
-import { Logo } from "@/components/Logo";
 import { Composer, type ComposerState } from "@/components/studio/Composer";
+import { FilmCard } from "@/components/studio/FilmCard";
+import { FilmComposer, type FilmComposerState } from "@/components/studio/FilmComposer";
+import { StudioHeader } from "@/components/studio/StudioHeader";
 import { VideoCard } from "@/components/studio/VideoCard";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useGenerationDriver } from "@/hooks/use-generation-driver";
 import { Button } from "@/components/ui/button";
-import { supabase } from "@/integrations/supabase/client";
 import {
   DEFAULT_SECONDS,
   MAX_SECONDS,
@@ -28,15 +31,15 @@ import {
   type VideoItem,
 } from "@/lib/video-settings";
 import {
-  checkVideo,
+  getFilms,
   getStudioAccess,
   getVideos,
   removeVideo,
+  startFilm,
   startVideo,
 } from "@/lib/videos.functions";
 
 const PAGE_SIZE = 12;
-const POLL_MS = 5000;
 
 const accessQuery = queryOptions({
   queryKey: ["studio-access"],
@@ -44,7 +47,6 @@ const accessQuery = queryOptions({
   staleTime: 5 * 60 * 1000,
 });
 
-type VideoList = { videos: VideoItem[]; hasMore: boolean };
 const videosKey = (limit: number) => ["videos", limit] as const;
 
 export const Route = createFileRoute("/_authenticated/studio")({
@@ -96,45 +98,11 @@ function StudioError({ error, reset }: ErrorComponentProps) {
   );
 }
 
-function useSignOut() {
-  const queryClient = useQueryClient();
-  const navigate = Route.useNavigate();
-  return async () => {
-    await queryClient.cancelQueries();
-    queryClient.clear();
-    await supabase.auth.signOut();
-    await navigate({ to: "/auth", replace: true });
-  };
-}
-
-function Header() {
-  const { user } = Route.useRouteContext();
-  const signOut = useSignOut();
-  return (
-    <header className="border-b border-border">
-      <div className="mx-auto grid max-w-7xl grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-4 sm:px-6">
-        <Logo className="min-w-0" />
-        <div className="flex items-center gap-3">
-          {user.email ? (
-            <span className="hidden max-w-56 truncate text-sm text-muted-foreground sm:inline">
-              {user.email}
-            </span>
-          ) : null}
-          <Button size="sm" variant="outline" onClick={() => void signOut()}>
-            <LogOut />
-            Sign out
-          </Button>
-        </div>
-      </div>
-    </header>
-  );
-}
-
 function StudioPage() {
   const { data: access } = useSuspenseQuery(accessQuery);
   return (
     <div className="min-h-screen">
-      <Header />
+      <StudioHeader />
       {access.isOwner ? <Studio /> : <PrivateNotice />}
     </div>
   );
@@ -164,15 +132,28 @@ const EMPTY_COMPOSER: ComposerState = {
   startImage: null,
 };
 
+const EMPTY_FILM: FilmComposerState = {
+  story: "",
+  lengthSeconds: 60,
+  style: "cinematic",
+  aspectRatio: "16:9",
+  resolution: "720p",
+};
+
 function Studio() {
   const queryClient = useQueryClient();
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [composer, setComposer] = useState<ComposerState>(EMPTY_COMPOSER);
   const composerRef = useRef<HTMLDivElement>(null);
 
+  const navigate = Route.useNavigate();
+  const [mode, setMode] = useState("clip");
+  const [filmForm, setFilmForm] = useState<FilmComposerState>(EMPTY_FILM);
+
   const fetchVideos = useServerFn(getVideos);
+  const fetchFilms = useServerFn(getFilms);
   const start = useServerFn(startVideo);
-  const check = useServerFn(checkVideo);
+  const startLong = useServerFn(startFilm);
   const remove = useServerFn(removeVideo);
 
   const list = useQuery({
@@ -180,36 +161,15 @@ function Studio() {
     queryFn: () => fetchVideos({ data: { limit } }),
     placeholderData: keepPreviousData,
   });
+  const filmsQuery = useQuery({ queryKey: ["films"], queryFn: () => fetchFilms() });
   const videos = list.data?.videos ?? [];
+  const films = filmsQuery.data ?? [];
   const activeVideo = videos.find((v) => isActiveStatus(v.status));
+  const filmAtWork = films.find((f) => f.rendering || f.status === "active");
+  const busy = activeVideo !== undefined || filmAtWork !== undefined;
 
-  function replaceInList(next: VideoItem) {
-    queryClient.setQueriesData<VideoList>({ queryKey: ["videos"] }, (old) =>
-      old ? { ...old, videos: old.videos.map((v) => (v.id === next.id ? next : v)) } : old,
-    );
-  }
-
-  // While a video is being made, ask for its progress every few seconds.
-  const activeId = activeVideo?.id;
-  const progress = useQuery({
-    queryKey: ["video-progress", activeId],
-    enabled: activeId !== undefined,
-    refetchInterval: POLL_MS,
-    refetchIntervalInBackground: true,
-    gcTime: 0,
-    queryFn: async () => {
-      if (!activeId) return null;
-      return check({ data: { id: activeId } });
-    },
-  });
-  const latest = progress.data;
-  useEffect(() => {
-    if (!latest) return;
-    replaceInList(latest);
-    if (latest.status === "completed") toast.success("Your video is ready.");
-    if (latest.status === "failed") toast.error(latest.errorMessage ?? "The video couldn't be made.");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [latest?.id, latest?.status, latest?.progress]);
+  // While anything is being made, keep checking on it and start the next scene when it's done.
+  useGenerationDriver(busy);
 
   const create = useMutation({
     mutationFn: () =>
@@ -244,6 +204,24 @@ function Studio() {
     },
   });
 
+  const createLong = useMutation({
+    mutationFn: () => startLong({ data: filmForm }),
+    onSuccess: async (result) => {
+      if (!result.ok) {
+        toast.error(result.error);
+        return;
+      }
+      await queryClient.invalidateQueries({ queryKey: ["films"] });
+      setFilmForm((f) => ({ ...f, story: "" }));
+      toast.success("Your scenes are written. The first one is starting.");
+      await navigate({ to: "/films/$filmId", params: { filmId: result.filmId } });
+    },
+    onError: (e) => {
+      console.error(e);
+      toast.error("The long video couldn't be started. Please try again.");
+    },
+  });
+
   const del = useMutation({
     mutationFn: (video: VideoItem) => remove({ data: { id: video.id } }),
     onSuccess: async (result) => {
@@ -265,6 +243,7 @@ function Studio() {
       durationSeconds: Math.min(MAX_SECONDS, Math.max(MIN_SECONDS, video.durationSeconds)),
       resolution: isResolution(video.resolution) ? video.resolution : c.resolution,
     }));
+    setMode("clip");
     composerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     toast("Settings copied into the form.");
   }
@@ -272,14 +251,52 @@ function Studio() {
   return (
     <main className="mx-auto grid max-w-7xl gap-8 px-4 py-8 sm:px-6 lg:grid-cols-[400px_minmax(0,1fr)]">
       <div ref={composerRef} className="scroll-mt-6 lg:sticky lg:top-6 lg:self-start">
-        <Composer
-          state={composer}
-          onChange={(patch) => setComposer((c) => ({ ...c, ...patch }))}
-          onSubmit={() => create.mutate()}
-          submitting={create.isPending}
-          busy={activeVideo !== undefined}
-        />
+        <div className="rounded-3xl border border-border bg-card p-5 shadow-panel sm:p-6">
+          <h2 className="text-lg font-semibold">New video</h2>
+          <Tabs value={mode} onValueChange={setMode} className="mt-4">
+            <TabsList className="grid w-full grid-cols-2">
+              <TabsTrigger value="clip">Short clip</TabsTrigger>
+              <TabsTrigger value="film">Long video</TabsTrigger>
+            </TabsList>
+            <TabsContent value="clip" className="mt-5">
+              <Composer
+                state={composer}
+                onChange={(patch) => setComposer((c) => ({ ...c, ...patch }))}
+                onSubmit={() => create.mutate()}
+                submitting={create.isPending}
+                busy={busy}
+                busyReason={
+                  activeVideo
+                    ? "A video is being made. You can start the next one when it finishes."
+                    : "A long video is being made. Pause it to make a short clip."
+                }
+              />
+            </TabsContent>
+            <TabsContent value="film" className="mt-5">
+              <FilmComposer
+                state={filmForm}
+                onChange={(patch) => setFilmForm((f) => ({ ...f, ...patch }))}
+                onSubmit={() => createLong.mutate()}
+                submitting={createLong.isPending}
+              />
+            </TabsContent>
+          </Tabs>
+        </div>
       </div>
+
+      <div className="min-w-0">
+        {films.length > 0 ? (
+          <section aria-labelledby="films-heading" className="mb-10">
+            <h2 id="films-heading" className="text-xl font-semibold">
+              Long videos
+            </h2>
+            <div className="mt-6 grid gap-4 sm:grid-cols-2">
+              {films.map((film) => (
+                <FilmCard key={film.id} film={film} />
+              ))}
+            </div>
+          </section>
+        ) : null}
 
       <section aria-labelledby="library-heading" className="min-w-0">
         <div className="flex items-baseline justify-between">
@@ -345,6 +362,7 @@ function Studio() {
           </>
         )}
       </section>
+      </div>
     </main>
   );
 }
